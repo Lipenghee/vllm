@@ -26,7 +26,6 @@ from vllm.compilation.decorators import support_torch_compile
 from vllm.config import CacheConfig, VllmConfig
 from vllm.distributed import get_tensor_model_parallel_world_size
 from vllm.forward_context import get_forward_context
-from vllm.logger import init_logger
 from vllm.model_executor.layers.activation import (
     _ACTIVATION_REGISTRY,
     GeluAndMul,
@@ -56,8 +55,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 EPS = torch.tensor(torch.finfo().min)
 
@@ -735,6 +732,15 @@ class Gemma3nSelfDecoder(nn.Module):
             hidden_states_0 = inputs_embeds
         else:
             hidden_states_0 = self.embed_input_ids(input_ids)
+
+        # Text-only runners pass input_ids and omit per-layer embeddings.
+        # Multimodal wrappers precompute them; profiling may omit both.
+        if per_layer_inputs is None and input_ids is not None:
+            per_layer_inputs = self.get_per_layer_input_embeddings(input_ids).reshape(
+                *hidden_states_0.shape[:-1],
+                self.config.num_hidden_layers,
+                self.config.hidden_size_per_layer_input,
+            )
 
         adjusted_per_layer_inputs = self.get_per_layer_inputs(
             hidden_states_0, per_layer_inputs
